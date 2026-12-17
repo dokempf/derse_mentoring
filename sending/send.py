@@ -68,9 +68,36 @@ def _context(row: dict[str, str], role: str) -> dict[str, object]:
 
 def render_message(
     environment: Environment, template_name: str, row: dict[str, str], role: str
-) -> str:
-    """Render one role-specific template for a CSV row."""
-    return environment.get_template(template_name).render(**_context(row, role)).strip()
+) -> tuple[str, str]:
+    """Render one template and return its subject and normalised body."""
+    rendered = environment.get_template(template_name).render(**_context(row, role))
+    lines = rendered.splitlines()
+    if not lines or not lines[0].lower().startswith("subject:"):
+        raise click.ClickException(
+            f"Template {template_name!r} must start with 'subject: '."
+        )
+
+    subject = lines[0].split(":", 1)[1].strip()
+    if not subject:
+        raise click.ClickException(f"Template {template_name!r} has an empty subject.")
+
+    body_lines: list[str] = []
+    previous_line_was_blank = True
+    for line in lines[1:]:
+        line = line.rstrip()
+        is_blank = not line.strip()
+        if is_blank:
+            if previous_line_was_blank:
+                continue
+            previous_line_was_blank = True
+        else:
+            previous_line_was_blank = False
+        body_lines.append(line)
+
+    while body_lines and not body_lines[-1].strip():
+        body_lines.pop()
+
+    return subject, "\n".join(body_lines)
 
 
 def _required_columns(rows: Iterable[dict[str, str]]) -> None:
@@ -100,8 +127,6 @@ def send_messages(
     smtp_username: str | None,
     smtp_password: str | None,
     cc: tuple[str, ...],
-    mentor_subject: str,
-    mentee_subject: str,
     template_directory: Path = TEMPLATE_DIRECTORY,
     dry_run: bool = False,
 ) -> int:
@@ -114,9 +139,9 @@ def send_messages(
 
     messages: list[EmailMessage] = []
     for row_number, row in enumerate(rows, start=2):
-        for role, template, subject, recipient_column in (
-            ("mentor", "mentor_email.txt.j2", mentor_subject, "mentor_email"),
-            ("mentee", "mentee_email.txt.j2", mentee_subject, "mentee_email"),
+        for role, template, recipient_column in (
+            ("mentor", "mentor_email.txt.j2", "mentor_email"),
+            ("mentee", "mentee_email.txt.j2", "mentee_email"),
         ):
             recipient = row.get(recipient_column, "")
             if not recipient:
@@ -128,9 +153,10 @@ def send_messages(
             message["To"] = recipient
             if cc:
                 message["Cc"] = ", ".join(cc)
+            subject, body = render_message(environment, template, row, role)
             message["Subject"] = subject
             message["Date"] = formatdate(localtime=True)
-            message.set_content(render_message(environment, template, row, role))
+            message.set_content(body)
             messages.append(message)
 
     if dry_run:
@@ -156,8 +182,6 @@ def send_messages(
 @click.option("--smtp-username", envvar="SMTP_USERNAME", help="SMTP login; omit for an unauthenticated server.")
 @click.option("--smtp-password", envvar="SMTP_PASSWORD", hide_input=True, help="SMTP password (prompted if needed).")
 @click.option("--cc", multiple=True, help="Address to put in CC; may be supplied more than once.")
-@click.option("--mentor-subject", default="deRSE mentoring: mentor information", show_default=True)
-@click.option("--mentee-subject", default="deRSE mentoring: mentee information", show_default=True)
 @click.option("--template-directory", type=click.Path(exists=True, file_okay=False, path_type=Path), default=TEMPLATE_DIRECTORY, show_default=True)
 @click.option("--dry-run", is_flag=True, help="Render and list messages without connecting to SMTP.")
 def main(
@@ -168,8 +192,6 @@ def main(
     smtp_username: str | None,
     smtp_password: str | None,
     cc: tuple[str, ...],
-    mentor_subject: str,
-    mentee_subject: str,
     template_directory: Path,
     dry_run: bool,
 ) -> None:
@@ -186,8 +208,6 @@ def main(
         smtp_username=smtp_username,
         smtp_password=smtp_password,
         cc=cc,
-        mentor_subject=mentor_subject,
-        mentee_subject=mentee_subject,
         template_directory=template_directory,
         dry_run=dry_run,
     )
