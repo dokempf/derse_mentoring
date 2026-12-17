@@ -118,6 +118,35 @@ def _required_columns(rows: Iterable[dict[str, str]]) -> None:
         )
 
 
+def _show_dry_run(messages: list[EmailMessage]) -> None:
+    """Interactively inspect rendered messages without sending them."""
+    index = 0
+    while True:
+        click.clear()
+        message = messages[index]
+        click.echo(f"Dry run — message {index + 1} of {len(messages)}")
+        click.echo("=" * 72)
+        click.echo(f"From: {message['From']}")
+        click.echo(f"To: {message['To']}")
+        if message["Cc"]:
+            click.echo(f"Cc: {message['Cc']}")
+        click.echo(f"Subject: {message['Subject']}")
+        click.echo(f"Date: {message['Date']}")
+        click.echo("-" * 72)
+        click.echo(message.get_content(), nl=False)
+        click.echo("\n" + "=" * 72)
+        click.echo("Use ←/↑ for previous, →/↓ for next, q or Esc to exit.")
+
+        key = click.getchar()
+        if key in {"q", "Q", "\x1b"}:
+            click.clear()
+            return
+        if key in {"\x1b[C", "\x1b[B", "n", " "}:
+            index = (index + 1) % len(messages)
+        elif key in {"\x1b[D", "\x1b[A", "p"}:
+            index = (index - 1) % len(messages)
+
+
 def send_messages(
     rows: list[dict[str, str]],
     *,
@@ -160,8 +189,7 @@ def send_messages(
             messages.append(message)
 
     if dry_run:
-        for message in messages:
-            click.echo(f"Would send '{message['Subject']}' to {message['To']}")
+        _show_dry_run(messages)
         return 0
 
     with smtplib.SMTP(smtp_server, smtp_port) as smtp:
@@ -183,7 +211,11 @@ def send_messages(
 @click.option("--smtp-password", envvar="SMTP_PASSWORD", hide_input=True, help="SMTP password (prompted if needed).")
 @click.option("--cc", multiple=True, help="Address to put in CC; may be supplied more than once.")
 @click.option("--template-directory", type=click.Path(exists=True, file_okay=False, path_type=Path), default=TEMPLATE_DIRECTORY, show_default=True)
-@click.option("--dry-run", is_flag=True, help="Render and list messages without connecting to SMTP.")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Browse rendered messages interactively without connecting to SMTP.",
+)
 def main(
     csv_file: Path,
     sender: str,
