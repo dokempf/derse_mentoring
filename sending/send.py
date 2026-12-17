@@ -8,6 +8,7 @@ messages: one rendered with ``mentor_email.txt.j2`` and one rendered with
 from __future__ import annotations
 
 import csv
+import mimetypes
 import smtplib
 from email.message import EmailMessage
 from email.utils import formatdate
@@ -132,8 +133,17 @@ def _show_dry_run(messages: list[EmailMessage]) -> None:
             click.echo(f"Cc: {message['Cc']}")
         click.echo(f"Subject: {message['Subject']}")
         click.echo(f"Date: {message['Date']}")
+        attachments = [
+            part.get_filename()
+            for part in message.iter_attachments()
+            if part.get_filename()
+        ]
+        if attachments:
+            click.echo(f"Attachments: {', '.join(attachments)}")
         click.echo("-" * 72)
-        click.echo(message.get_content(), nl=False)
+        body = message.get_body(preferencelist=("plain",))
+        if body is not None:
+            click.echo(body.get_content(), nl=False)
         click.echo("\n" + "=" * 72)
         click.echo("Use ←/↑ for previous, →/↓ for next, q or Esc to exit.")
 
@@ -156,6 +166,7 @@ def send_messages(
     smtp_username: str | None,
     smtp_password: str | None,
     cc: tuple[str, ...],
+    guidelines: Path,
     template_directory: Path = TEMPLATE_DIRECTORY,
     dry_run: bool = False,
 ) -> int:
@@ -165,6 +176,9 @@ def send_messages(
         undefined=StrictUndefined,
         autoescape=False,
     )
+    guidelines_data = guidelines.read_bytes()
+    content_type, _ = mimetypes.guess_type(guidelines.name)
+    maintype, subtype = (content_type or "application/octet-stream").split("/", 1)
 
     messages: list[EmailMessage] = []
     for row_number, row in enumerate(rows, start=2):
@@ -186,6 +200,12 @@ def send_messages(
             message["Subject"] = subject
             message["Date"] = formatdate(localtime=True)
             message.set_content(body)
+            message.add_attachment(
+                guidelines_data,
+                maintype=maintype,
+                subtype=subtype,
+                filename=guidelines.name,
+            )
             messages.append(message)
 
     if dry_run:
@@ -210,6 +230,12 @@ def send_messages(
 @click.option("--smtp-username", envvar="SMTP_USERNAME", help="SMTP login; omit for an unauthenticated server.")
 @click.option("--smtp-password", envvar="SMTP_PASSWORD", hide_input=True, help="SMTP password (prompted if needed).")
 @click.option("--cc", multiple=True, help="Address to put in CC; may be supplied more than once.")
+@click.option(
+    "--guidelines",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, readable=True, path_type=Path),
+    help="File to attach to every email.",
+)
 @click.option("--template-directory", type=click.Path(exists=True, file_okay=False, path_type=Path), default=TEMPLATE_DIRECTORY, show_default=True)
 @click.option(
     "--dry-run",
@@ -224,6 +250,7 @@ def main(
     smtp_username: str | None,
     smtp_password: str | None,
     cc: tuple[str, ...],
+    guidelines: Path,
     template_directory: Path,
     dry_run: bool,
 ) -> None:
@@ -240,6 +267,7 @@ def main(
         smtp_username=smtp_username,
         smtp_password=smtp_password,
         cc=cc,
+        guidelines=guidelines,
         template_directory=template_directory,
         dry_run=dry_run,
     )
