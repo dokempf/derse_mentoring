@@ -1,0 +1,197 @@
+"""Send the deRSE mentoring e-mails described by a CSV file.
+
+The CSV contains one row per mentor/mentee pairing.  Each row produces two
+messages: one rendered with ``mentor_email.txt.j2`` and one rendered with
+``mentee_email.txt.j2``.
+"""
+
+from __future__ import annotations
+
+import csv
+import smtplib
+from email.message import EmailMessage
+from email.utils import formatdate
+from pathlib import Path
+from typing import Iterable
+
+import click
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+
+DEFAULT_SMTP_SERVER = "mail.urz.uni-heidelberg.de"
+DEFAULT_SMTP_PORT = 587
+TEMPLATE_DIRECTORY = Path(__file__).resolve().parent.parent / "templates"
+
+
+def load_rows(csv_file: Path) -> list[dict[str, str]]:
+    """Read and normalise the mentoring CSV."""
+    with csv_file.open(newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file, skipinitialspace=True)
+        if reader.fieldnames is None:
+            raise click.ClickException("The CSV file does not contain a header row.")
+
+        fieldnames = [field.strip() for field in reader.fieldnames]
+        if len(set(fieldnames)) != len(fieldnames):
+            raise click.ClickException("The CSV file contains duplicate column names.")
+
+        rows = []
+        for row in reader:
+            rows.append(
+                {
+                    field: (row.get(original) or "").strip()
+                    for original, field in zip(reader.fieldnames, fieldnames)
+                }
+            )
+        return rows
+
+
+def _context(row: dict[str, str], role: str) -> dict[str, object]:
+    """Add convenient, role-specific aliases while retaining all CSV fields."""
+    context: dict[str, object] = dict(row)
+    context["role"] = role
+    context["mentor"] = {
+        "firstname": row.get("mentor_firstname", ""),
+        "lastname": row.get("mentor_lastname", ""),
+        "email": row.get("mentor_email", ""),
+    }
+    context["mentee"] = {
+        "firstname": row.get("mentee_firstname", ""),
+        "lastname": row.get("mentee_lastname", ""),
+        "email": row.get("mentee_email", ""),
+    }
+    prefix = f"{role}_"
+    context["firstname"] = row.get(prefix + "firstname", "")
+    context["lastname"] = row.get(prefix + "lastname", "")
+    context["email"] = row.get(prefix + "email", "")
+    return context
+
+
+def render_message(
+    environment: Environment, template_name: str, row: dict[str, str], role: str
+) -> str:
+    """Render one role-specific template for a CSV row."""
+    return environment.get_template(template_name).render(**_context(row, role)).strip()
+
+
+def _required_columns(rows: Iterable[dict[str, str]]) -> None:
+    required = {
+        "mentor_firstname",
+        "mentor_lastname",
+        "mentor_email",
+        "mentee_firstname",
+        "mentee_lastname",
+        "mentee_email",
+    }
+    if not rows:
+        raise click.ClickException("The CSV file does not contain any data rows.")
+    missing = required - set(rows[0])
+    if missing:
+        raise click.ClickException(
+            "The CSV file is missing required columns: " + ", ".join(sorted(missing))
+        )
+
+
+def send_messages(
+    rows: list[dict[str, str]],
+    *,
+    sender: str,
+    smtp_server: str,
+    smtp_port: int,
+    smtp_username: str | None,
+    smtp_password: str | None,
+    cc: tuple[str, ...],
+    mentor_subject: str,
+    mentee_subject: str,
+    template_directory: Path = TEMPLATE_DIRECTORY,
+    dry_run: bool = False,
+) -> int:
+    """Render and send all messages, returning the number of messages sent."""
+    environment = Environment(
+        loader=FileSystemLoader(template_directory),
+        undefined=StrictUndefined,
+        autoescape=False,
+    )
+
+    messages: list[EmailMessage] = []
+    for row_number, row in enumerate(rows, start=2):
+        for role, template, subject, recipient_column in (
+            ("mentor", "mentor_email.txt.j2", mentor_subject, "mentor_email"),
+            ("mentee", "mentee_email.txt.j2", mentee_subject, "mentee_email"),
+        ):
+            recipient = row.get(recipient_column, "")
+            if not recipient:
+                raise click.ClickException(
+                    f"CSV row {row_number} has no {recipient_column} address."
+                )
+            message = EmailMessage()
+            message["From"] = sender
+            message["To"] = recipient
+            if cc:
+                message["Cc"] = ", ".join(cc)
+            message["Subject"] = subject
+            message["Date"] = formatdate(localtime=True)
+            message.set_content(render_message(environment, template, row, role))
+            messages.append(message)
+
+    if dry_run:
+        for message in messages:
+            click.echo(f"Would send '{message['Subject']}' to {message['To']}")
+        return 0
+
+    with smtplib.SMTP(smtp_server, smtp_port) as smtp:
+        smtp.starttls()
+        if smtp_username:
+            smtp.login(smtp_username, smtp_password or "")
+        for message in messages:
+            smtp.send_message(message)
+            click.echo(f"Sent '{message['Subject']}' to {message['To']}")
+    return len(messages)
+
+
+@click.command()
+@click.argument("csv_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--from-email", "sender", required=True, help="Address used in the From header.")
+@click.option("--smtp-server", default=DEFAULT_SMTP_SERVER, show_default=True)
+@click.option("--smtp-port", default=DEFAULT_SMTP_PORT, type=click.IntRange(1, 65535), show_default=True)
+@click.option("--smtp-username", envvar="SMTP_USERNAME", help="SMTP login; omit for an unauthenticated server.")
+@click.option("--smtp-password", envvar="SMTP_PASSWORD", hide_input=True, help="SMTP password (prompted if needed).")
+@click.option("--cc", multiple=True, help="Address to put in CC; may be supplied more than once.")
+@click.option("--mentor-subject", default="deRSE mentoring: mentor information", show_default=True)
+@click.option("--mentee-subject", default="deRSE mentoring: mentee information", show_default=True)
+@click.option("--template-directory", type=click.Path(exists=True, file_okay=False, path_type=Path), default=TEMPLATE_DIRECTORY, show_default=True)
+@click.option("--dry-run", is_flag=True, help="Render and list messages without connecting to SMTP.")
+def main(
+    csv_file: Path,
+    sender: str,
+    smtp_server: str,
+    smtp_port: int,
+    smtp_username: str | None,
+    smtp_password: str | None,
+    cc: tuple[str, ...],
+    mentor_subject: str,
+    mentee_subject: str,
+    template_directory: Path,
+    dry_run: bool,
+) -> None:
+    """Send mentor and mentee e-mails for CSV_FILE."""
+    rows = load_rows(csv_file)
+    _required_columns(rows)
+    if smtp_username and smtp_password is None and not dry_run:
+        smtp_password = click.prompt("SMTP password", hide_input=True)
+    send_messages(
+        rows,
+        sender=sender,
+        smtp_server=smtp_server,
+        smtp_port=smtp_port,
+        smtp_username=smtp_username,
+        smtp_password=smtp_password,
+        cc=cc,
+        mentor_subject=mentor_subject,
+        mentee_subject=mentee_subject,
+        template_directory=template_directory,
+        dry_run=dry_run,
+    )
+
+
+if __name__ == "__main__":
+    main()
