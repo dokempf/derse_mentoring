@@ -1,3 +1,24 @@
 subject: Your mentoring engagement for the deRSE conference
 
-Hello.
+Dear {{ mentor.firstname }},
+
+{% if mentor_unsure == "yes" %}
+You indicated during sign-up that you would maybe be willing to participate in the conference mentoring program as a mentor. We have identified a contribution requiring mentoring that we believe suitable for you. We would kindly ask you to consider taking over this mentorship. 
+{%- else %}
+Thanks for volunteering to participate in the conference mentoring program as a mentor. We were able to identify a contribution that matches your background and would be delighted if you take over this mentorship. 
+{%- endif %}
+
+Please have a look at the attached mentoring guidelines and the contribution we selected for you: {{ contribution_url }}
+
+{% if self_requested == "yes" %}
+In the particular case of your potential mentee, the mentorship was requested by the mentee and not requested by the program committee.
+{% elif self_requested == "both" %}
+In the particular case of your potential mentee, the mentorship was both requested by the mentee themselves and also requested by the program committee as part of the review process. Please have a look at the review comments to derive individual goals for this mentorship.
+{% else %}
+In the particular case of your potential mentee, the mentorship was requested by the program committee as part of the review process. Please have a look at the review comments to derive individual goals for this mentorship.
+{% endif %}
+
+If for some reason you cannot take over this mentorship or have any questions, please get in touch with us as soon as possible by writing to dominic.kempf@iwr.uni-heidelberg.de and k.martin@fz-juelich.de. If you can take over the mentorship, your next steps would be to get in touch with your mentee and arrange for an online meeting. It is our goal to finish the mentoring process by end of January/early February. As outlined in the mentoring guidelines, we ask you to report back to us at the end of the mentoring process if the mentee fulfilled the requirements outlined in the reviews.
+
+Thank you for your efforts and have a nice christmas,
+Kim Martin & Dominic Kempf (Mentoring Team)

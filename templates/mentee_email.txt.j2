@@ -1,4 +1,19 @@
-subject: Your mentoring for deRSE
+subject: Your mentoring {% if self_requested == "yes" %}request{% else %}assignment{% endif %} for the deRSE conference
 
-Dear deRSE participant,
+Dear {{ mentee.firstname }},
+
+We are contacting you in our role as mentoring chairs of the deRSE conference.
+
+{% if self_requested == "yes" %}
+As you requested mentoring for the conference, we have assigned a mentor for you.
+{% else %}
+As outlined in the acceptance notice, your contribution to the conference has been conditionally accepted and final acceptance is subject to participation in our mentoring process.
+{% endif %}
+
+We have now matched mentors and mentees and your assigned mentor will soon get in touch with you. In order for you to understand the scope and idea of the mentoring process, we are sending you the mentoring guidelines for this years conference attached to this email.
+
+If there is any questions about the mentoring process or any problems with your particular mentorship, please reach out to dominic.kempf@iwr.uni-heidelberg.de and/or k.martin@fz-juelich.de.
+
+Have a nice christmas,
+Kim Martin & Dominic Kempf (Mentoring Team)
 

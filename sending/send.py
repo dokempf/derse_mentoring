@@ -24,6 +24,11 @@ DEFAULT_SMTP_PORT = 587
 TEMPLATE_DIRECTORY = Path(__file__).resolve().parent.parent / "templates"
 
 
+def _string_value(value: object) -> str:
+    """Keep CSV values as strings when building the template context."""
+    return "" if value is None else str(value)
+
+
 def load_rows(csv_file: Path) -> list[dict[str, str]]:
     """Read and normalise the mentoring CSV."""
     with csv_file.open(newline="", encoding="utf-8-sig") as file:
@@ -47,8 +52,21 @@ def load_rows(csv_file: Path) -> list[dict[str, str]]:
 
 
 def _context(row: dict[str, str], role: str) -> dict[str, object]:
-    """Add convenient, role-specific aliases while retaining all CSV fields."""
-    context: dict[str, object] = dict(row)
+    """Build the template context from the supported CSV fields."""
+    supported_fields = {
+        "mentor_firstname",
+        "mentor_lastname",
+        "mentor_email",
+        "mentee_firstname",
+        "mentee_lastname",
+        "mentee_email",
+        "contribution_url",
+        "self_requested",
+        "mentor_unsure",
+    }
+    context: dict[str, object] = {
+        field: _string_value(row[field]) for field in supported_fields if field in row
+    }
     context["role"] = role
     context["mentor"] = {
         "firstname": row.get("mentor_firstname", ""),
@@ -71,20 +89,24 @@ def render_message(
     environment: Environment, template_name: str, row: dict[str, str], role: str
 ) -> tuple[str, str]:
     """Render one template and return its subject and normalised body."""
+    # Render before splitting: Jinja expressions in the subject (including
+    # conditionals that select different subject text) must be resolved first.
     rendered = environment.get_template(template_name).render(**_context(row, role))
-    lines = rendered.splitlines()
-    if not lines or not lines[0].lower().startswith("subject:"):
+
+    subject_line, separator, rendered_body = rendered.partition("\n")
+    if not subject_line or not subject_line.lower().startswith("subject:"):
         raise click.ClickException(
             f"Template {template_name!r} must start with 'subject: '."
         )
 
-    subject = lines[0].split(":", 1)[1].strip()
+    subject = subject_line.split(":", 1)[1].strip()
     if not subject:
         raise click.ClickException(f"Template {template_name!r} has an empty subject.")
 
     body_lines: list[str] = []
     previous_line_was_blank = True
-    for line in lines[1:]:
+    body_lines_source = rendered_body.splitlines() if separator else []
+    for line in body_lines_source:
         line = line.rstrip()
         is_blank = not line.strip()
         if is_blank:
